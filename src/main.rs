@@ -200,6 +200,9 @@ struct App {
     wake_quit: std::sync::Arc<std::sync::atomic::AtomicBool>,
     hwnd: std::sync::Arc<std::sync::atomic::AtomicIsize>,
     edge_restore: std::sync::Arc<std::sync::Mutex<Option<(i32, i32)>>>,
+    update_rx: Option<std::sync::mpsc::Receiver<Result<Option<(String, String)>, String>>>,
+    update_available: Option<(String, String)>,
+    updating: bool,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -255,6 +258,9 @@ impl App {
             wake_quit: Default::default(),
             hwnd: Default::default(),
             edge_restore: Default::default(),
+            update_rx: None,
+            update_available: None,
+            updating: false,
         };
         app.hotkey_text = app.store.hotkey.clone();
         #[cfg(windows)]
@@ -305,6 +311,9 @@ impl App {
                 std::thread::sleep(Duration::from_millis(80));
             });
         }
+        // 清理上次升级留下的旧 exe
+        let _ = std::fs::remove_file(app.root.join("launcher.old.exe"));
+        app.check_update();
         app.init_tray();
         app.register_hotkey(&app.store.hotkey.clone());
         app.apply_theme(&cc.egui_ctx);
@@ -1046,6 +1055,67 @@ impl App {
         ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(pos));
     }
 
+    fn check_update(&mut self) {
+        if self.update_rx.is_some() {
+            return;
+        }
+        let (tx, rx) = std::sync::mpsc::channel();
+        self.update_rx = Some(rx);
+        std::thread::spawn(move || {
+            let _ = tx.send(fetch_latest_release());
+        });
+    }
+
+    fn poll_update(&mut self) {
+        let Some(rx) = &self.update_rx else { return };
+        match rx.try_recv() {
+            Ok(Ok(Some((version, url)))) => {
+                self.toast(format!("有新版本 {version}，在设置里升级"));
+                self.update_available = Some((version, url));
+                self.update_rx = None;
+            }
+            Ok(Ok(None)) => {
+                self.update_rx = None;
+            }
+            Ok(Err(e)) => {
+                log_line(&format!("check update failed: {e}"));
+                self.update_rx = None;
+            }
+            Err(_) => {}
+        }
+    }
+
+    fn do_update(&mut self, ctx: &egui::Context) {
+        let Some((version, url)) = self.update_available.clone() else {
+            return;
+        };
+        if self.updating {
+            return;
+        }
+        self.updating = true;
+        self.toast(format!("正在下载 {version}…"));
+        let root = self.root.clone();
+        let ctx2 = ctx.clone();
+        std::thread::spawn(move || {
+            match download_and_replace(&root, &url) {
+                Ok(()) => {
+                    log_line("update applied, restarting");
+                    let exe = root.join("launcher.exe");
+                    let _ = no_window(Command::new(&exe))
+                        .stdin(Stdio::null())
+                        .stdout(Stdio::null())
+                        .stderr(Stdio::null())
+                        .spawn();
+                    std::process::exit(0);
+                }
+                Err(e) => {
+                    log_line(&format!("update failed: {e}"));
+                    ctx2.request_repaint();
+                }
+            }
+        });
+    }
+
     fn settings_window(&mut self, ctx: &egui::Context) {
         if !self.show_settings {
             return;
@@ -1080,6 +1150,19 @@ impl App {
                     self.persist();
                 }
                 ui.label("最小化 / 关闭按钮都会隐藏到托盘，托盘图标左键或快捷键唤起。");
+                ui.separator();
+                ui.label(format!("当前版本 v{}", env!("CARGO_PKG_VERSION")));
+                if let Some((version, _)) = &self.update_available {
+                    if ui
+                        .button(format!("升级到 {version} 并重启"))
+                        .clicked()
+                    {
+                        self.do_update(ctx);
+                    }
+                } else if ui.button("检查更新").clicked() {
+                    self.check_update();
+                    self.toast("正在检查更新…");
+                }
             });
         if !open {
             self.show_settings = false;
@@ -1151,6 +1234,7 @@ impl eframe::App for App {
             self.hide_to_tray(ctx);
         }
         self.edge_hide_tick(ctx);
+        self.poll_update();
         self.settings_window(ctx);
         if !self.running.is_empty() {
             ctx.request_repaint_after(Duration::from_millis(600));
@@ -2281,4 +2365,111 @@ fn win32_toggle_window(
             SetForegroundWindow(h);
         }
     }
+}
+
+
+fn parse_version(v: &str) -> (u32, u32, u32) {
+    let v = v.trim_start_matches('v');
+    let mut it = v.split('.').map(|p| p.parse::<u32>().unwrap_or(0));
+    (
+        it.next().unwrap_or(0),
+        it.next().unwrap_or(0),
+        it.next().unwrap_or(0),
+    )
+}
+
+/// 查 GitHub 最新 Release，返回 Some((版本, zip 下载地址)) 表示有新版。
+fn fetch_latest_release() -> Result<Option<(String, String)>, String> {
+    let output = no_window(Command::new("curl"))
+        .args([
+            "-sL",
+            "-H",
+            "Accept: application/vnd.github+json",
+            "https://api.github.com/repos/pk250/green-launcher/releases/latest",
+        ])
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|e| format!("curl 启动失败：{e}"))?;
+    let text = String::from_utf8_lossy(&output.stdout);
+    let json: serde_json::Value =
+        serde_json::from_str(&text).map_err(|e| format!("解析失败：{e}"))?;
+    let tag = json["tag_name"]
+        .as_str()
+        .ok_or("响应里没有 tag_name")?
+        .to_string();
+    if parse_version(&tag) <= parse_version(env!("CARGO_PKG_VERSION")) {
+        return Ok(None);
+    }
+    let url = json["assets"]
+        .as_array()
+        .and_then(|assets| {
+            assets.iter().find_map(|a| {
+                let name = a["name"].as_str()?;
+                if name.ends_with(".zip") {
+                    a["browser_download_url"].as_str().map(|s| s.to_string())
+                } else {
+                    None
+                }
+            })
+        })
+        .ok_or("Release 里没有 zip 附件")?;
+    Ok(Some((tag, url)))
+}
+
+fn download_and_replace(root: &Path, url: &str) -> Result<(), String> {
+    let tmp = root.join("data/update");
+    let _ = std::fs::remove_dir_all(&tmp);
+    std::fs::create_dir_all(&tmp).map_err(|e| e.to_string())?;
+    let zip = tmp.join("update.zip");
+    let status = no_window(Command::new("curl"))
+        .args(["-sL", "-o"])
+        .arg(&zip)
+        .arg(url)
+        .stdin(Stdio::null())
+        .status()
+        .map_err(|e| format!("下载失败：{e}"))?;
+    if !status.success() {
+        return Err("下载失败".into());
+    }
+    // 用内嵌 7-Zip 解压
+    let tools = root.join("data/tools");
+    std::fs::create_dir_all(&tools).map_err(|e| e.to_string())?;
+    let seven_zip = tools.join("7z.exe");
+    release_tool(&seven_zip, SEVEN_ZIP_EXE)?;
+    release_tool(&tools.join("7z.dll"), SEVEN_ZIP_DLL)?;
+    let out = tmp.join("extracted");
+    let status = no_window(Command::new(&seven_zip))
+        .args(["x", "-y", &format!("-o{}", out.display())])
+        .arg(&zip)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .status()
+        .map_err(|e| e.to_string())?;
+    if !status.success() {
+        return Err("解压更新包失败".into());
+    }
+    // 在解压结果里找 launcher.exe
+    fn find_exe(dir: &Path) -> Option<PathBuf> {
+        for entry in std::fs::read_dir(dir).ok()?.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                if let Some(found) = find_exe(&path) {
+                    return Some(found);
+                }
+            } else if entry.file_name().to_string_lossy() == "launcher.exe" {
+                return Some(path);
+            }
+        }
+        None
+    }
+    let new_exe = find_exe(&out).ok_or("更新包里没有 launcher.exe")?;
+    let current = root.join("launcher.exe");
+    let old = root.join("launcher.old.exe");
+    let _ = std::fs::remove_file(&old);
+    std::fs::rename(&current, &old).map_err(|e| format!("备份旧版失败：{e}"))?;
+    if let Err(e) = std::fs::copy(&new_exe, &current) {
+        let _ = std::fs::rename(&old, &current);
+        return Err(format!("替换失败已回滚：{e}"));
+    }
+    Ok(())
 }

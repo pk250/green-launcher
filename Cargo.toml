@@ -1,6 +1,6 @@
 [package]
 name = "green-launcher"
-version = "0.4.7"
+version = "0.4.8"
 edition = "2021"
 description = "绿启 - 桌面便携启动器（Lucy/Rolan 形态 + 绿色软件运行引擎）"
 
