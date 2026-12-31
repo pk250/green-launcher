@@ -1720,8 +1720,6 @@ fn main() -> eframe::Result<()> {
 
 // ============================== 安装包导入（拖拽便携化） ==============================
 
-const INNOUNP_EXE: &[u8] = include_bytes!("../assets/innounp.exe");
-const ISUNZSTD_DLL: &[u8] = include_bytes!("../assets/isunzstd.dll");
 // NSIS 提取用官方 7-Zip 完整版控制台 7z.exe + 7z.dll（7za 精简版不支持 NSIS 格式）。
 // 来源：7-zip.org 下载页链接的官方 7z2607-x64.exe，授权见 assets/7-Zip-License.txt。
 const SEVEN_ZIP_EXE: &[u8] = include_bytes!("../assets/7z.exe");

@@ -1,9 +1,11 @@
 # 绿启 · 桌面便携启动器
 
-Lucy/Rolan 形态的桌面启动面板 + 绿色软件便携运行引擎。Rust + egui，单文件 exe，免安装、不写注册表、不联网。
+Lucy/Rolan 形态的桌面启动面板 + 绿色软件便携运行引擎。Rust + egui，单文件 exe，免安装、不写注册表。仅在线升级会联网检查 GitHub Release（启动时自动检查，也可在设置里手动检查），其余功能离线可用。
 
-**升级方法**：把本包的 `launcher.exe` 覆盖旧的 `launcher.exe` 即可（`apps/`、`data/` 不用动）。
-启动后窗口标题应显示对应版本号，标题不对说明跑的还是旧版。
+**升级方法**：v0.4.8 起支持在线升级——启动时自动检查 GitHub 最新 Release，
+设置（⚙）里可一键升级并重启，`apps/`、`data/` 不动，替换失败自动回滚。
+更早版本需手动覆盖一次 `launcher.exe`。启动后窗口标题应显示对应版本号，
+标题不对说明跑的还是旧版。
 
 ## 功能
 
@@ -15,7 +17,9 @@ Lucy/Rolan 形态的桌面启动面板 + 绿色软件便携运行引擎。Rust +
 - 启动普通程序、文件夹、文件、网址、系统动作（锁屏、控制面板、环境变量）
 - 便携软件包：按 `apps/<软件>/manifest.toml` 准备数据目录和环境变量后启动
 - 深浅主题、图标大小、运行状态指示、启动次数统计
-- 配置存 `data/launcher.json`，全部相对路径，整个目录可移动
+- 配置存 `data/launcher.json`，全部相对路径，整个目录可移动（可放 U 盘在其它电脑运行已提取的便携包）
+- 边沿自动隐藏、仅托盘显示、最小化/关闭到托盘、可配置全局快捷键唤起（默认 Alt+Space）
+- 在线升级：检查 GitHub Release、一键下载替换并重启、失败回滚
 
 ### 拖拽提取的边界
 
@@ -40,7 +44,7 @@ manifest 示例见 `apps/ExampleApp/manifest.toml.example`。
 
 ## 内嵌第三方工具与授权
 
-- innounp（Inno Setup 提取）+ isunzstd.dll，内嵌于 exe，运行时释放到 `data/tools/`。
+- Inno Setup 提取在进程内完成（`inno` crate），不释放、不启动任何外部提取工具。
 - 7-Zip 26.07 官方完整版控制台 `7z.exe` + `7z.dll`（NSIS 提取；精简版 7za 不支持 NSIS 格式），
   取自 7-zip.org 下载页链接的官方 `7z2607-x64.exe`，内嵌于 exe，运行时释放到 `data/tools/`。
   7-Zip 版权归 Igor Pavlov，主体为 GNU LGPL（部分代码为 BSD 2/3-clause，7z.dll 含 unRAR 限制条款），
@@ -57,8 +61,8 @@ manifest 示例见 `apps/ExampleApp/manifest.toml.example`。
 
 ## 路线图
 
-- P1：HKCU 注册表快照导入/导出、便携包完整性校验、单实例
-- P2：全局热键呼出、托盘、单软件热键、鼠标中键/边缘呼出、图标提取
-- P3：打包辅助工具、配置导入导出、代码签名
+功能路线图见 GitHub Issues（Roadmap #10）：MSI 提取、zip/7z 拖入导入、
+提取安全防护、真实程序图标、HKCU 注册表快照、配置文件搬运、配置导出/导入、
+单实例与开机自启、便携包更新检查等。
 
 构建注意：交叉编译时 PATH 需含 llvm-rc 所在目录，否则 exe 图标资源不会嵌入。
