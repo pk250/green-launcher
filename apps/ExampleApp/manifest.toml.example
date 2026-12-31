@@ -1,0 +1,20 @@
+[app]
+name = "ExampleApp"
+executable = "app/main.exe"
+working_dir = "app"
+arguments = ["--portable", "--config", "${DATA}/config.ini"]
+single_instance = true
+
+[environment]
+APPDATA = "${DATA}/AppData/Roaming"
+LOCALAPPDATA = "${DATA}/AppData/Local"
+TEMP = "${DATA}/Temp"
+TMP = "${DATA}/Temp"
+PATH_PREPEND = ["${ROOT}/runtime/vc-runtime", "${ROOT}/app"]
+
+# P1 阶段支持：HKCU 注册表快照
+# [registry]
+# mode = "hkcu_snapshot"
+# keys = ["HKCU\\Software\\ExampleApp"]
+# snapshot = "data/registry/settings.reg"
+# restore_on_exit = true

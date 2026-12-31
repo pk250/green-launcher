@@ -1,0 +1,4 @@
+/target
+/data/launcher.json
+/logs
+apps/*/data/
